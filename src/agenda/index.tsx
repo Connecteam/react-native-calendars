@@ -29,6 +29,8 @@ import ReservationList, {ReservationListProps}  from './reservation-list';
 
 const HEADER_HEIGHT = 104;
 const KNOB_HEIGHT = 24;
+const MAX_CLOSE_SCROLL_RETRY_FRAMES = 30;
+const SCROLL_PAD_POSITION_TOLERANCE = 1;
 
 export type AgendaProps = CalendarListProps & ReservationListProps & {
   /** the list of items that have to be displayed in agenda. If you want to render item as empty date
@@ -111,6 +113,8 @@ export default class Agenda extends Component<AgendaProps, State> {
   private headerState: string;
   private currentMonth: XDate;
   private knobTracker: VelocityTracker;
+  private scrollPadY = 0;
+  private closeScrollPadFrame?: number;
   private _isMounted: boolean | undefined;
   private scrollPad: React.RefObject<any> = React.createRef();
   private calendar: React.RefObject<CalendarList> = React.createRef();
@@ -141,7 +145,10 @@ export default class Agenda extends Component<AgendaProps, State> {
     this.currentMonth = this.state.selectedDay.clone();
 
     this.knobTracker = new VelocityTracker();
-    this.state.scrollY.addListener(({value}) => this.knobTracker.add(value));
+    this.state.scrollY.addListener(({value}) => {
+      this.scrollPadY = value;
+      this.knobTracker.add(value);
+    });
   }
 
   componentDidMount() {
@@ -151,6 +158,7 @@ export default class Agenda extends Component<AgendaProps, State> {
 
   componentWillUnmount() {
     this._isMounted = false;
+    this.cancelCloseScrollPadRetry();
     this.state.scrollY.removeAllListeners();
   }
 
@@ -193,6 +201,35 @@ export default class Agenda extends Component<AgendaProps, State> {
       // Support for RN O.61 (Expo 37)
       this.scrollPad?.current?.getNode().scrollTo({x: 0, y, animated});
     }
+  };
+
+  isScrollPadClosed = () => {
+    return Math.abs(this.scrollPadY - this.initialScrollPadPosition()) < SCROLL_PAD_POSITION_TOLERANCE;
+  };
+
+  cancelCloseScrollPadRetry = () => {
+    if (this.closeScrollPadFrame !== undefined) {
+      cancelAnimationFrame(this.closeScrollPadFrame);
+      this.closeScrollPadFrame = undefined;
+    }
+  };
+
+  // On Android a scrollTo that runs before the native content has grown to its new height is clamped
+  // to the old height, leaving the calendar open, so scroll again each frame until the pad is closed.
+  closeScrollPad = () => {
+    this.cancelCloseScrollPadRetry();
+    let retryFramesLeft = MAX_CLOSE_SCROLL_RETRY_FRAMES;
+    const retryUntilClosed = () => {
+      this.closeScrollPadFrame = undefined;
+      const userTookOver = this.state.calendarScrollable || this.headerState !== 'idle';
+      if (!this._isMounted || userTookOver || this.isScrollPadClosed() || retryFramesLeft-- <= 0) {
+        return;
+      }
+      this.setScrollPadPosition(this.initialScrollPadPosition(), false);
+      this.closeScrollPadFrame = requestAnimationFrame(retryUntilClosed);
+    };
+    this.setScrollPadPosition(this.initialScrollPadPosition(), false);
+    this.closeScrollPadFrame = requestAnimationFrame(retryUntilClosed);
   };
 
   toggleCalendarPosition = (open: boolean) => {
@@ -272,7 +309,7 @@ export default class Agenda extends Component<AgendaProps, State> {
     // When user touches knob, the actual component that receives touch events is a ScrollView.
     // It needs to be scrolled to the bottom, so that when user moves finger downwards,
     // scroll position actually changes (it would stay at 0, when scrolled to the top).
-    this.setScrollPadPosition(this.initialScrollPadPosition(), false);
+    this.closeScrollPad();
     // delay rendering calendar in full height because otherwise it still flickers sometimes
     setTimeout(() => this.setState({calendarIsReady: true}), 0);
   };
@@ -288,6 +325,7 @@ export default class Agenda extends Component<AgendaProps, State> {
   };
 
   onTouchStart = () => {
+    this.cancelCloseScrollPadRetry();
     this.headerState = 'touched';
     this.knob?.current?.setNativeProps({style: {opacity: 0.5}});
   };
