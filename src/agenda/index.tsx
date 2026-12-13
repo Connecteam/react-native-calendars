@@ -113,7 +113,7 @@ export default class Agenda extends Component<AgendaProps, State> {
   private headerState: string;
   private currentMonth: XDate;
   private knobTracker: VelocityTracker;
-  private scrollPadY = 0;
+  private scrollPadOffsetY = 0;
   private closeScrollPadFrame?: number;
   private _isMounted: boolean | undefined;
   private scrollPad: React.RefObject<any> = React.createRef();
@@ -145,10 +145,7 @@ export default class Agenda extends Component<AgendaProps, State> {
     this.currentMonth = this.state.selectedDay.clone();
 
     this.knobTracker = new VelocityTracker();
-    this.state.scrollY.addListener(({value}) => {
-      this.scrollPadY = value;
-      this.knobTracker.add(value);
-    });
+    this.state.scrollY.addListener(({value}) => this.knobTracker.add(value));
   }
 
   componentDidMount() {
@@ -204,7 +201,7 @@ export default class Agenda extends Component<AgendaProps, State> {
   };
 
   isScrollPadClosed = () => {
-    return Math.abs(this.scrollPadY - this.initialScrollPadPosition()) < SCROLL_PAD_POSITION_TOLERANCE;
+    return Math.abs(this.scrollPadOffsetY - this.initialScrollPadPosition()) < SCROLL_PAD_POSITION_TOLERANCE;
   };
 
   cancelCloseScrollPadRetry = () => {
@@ -214,8 +211,20 @@ export default class Agenda extends Component<AgendaProps, State> {
     }
   };
 
+  scrollPadToClosedPosition = () => {
+    const closedPosition = this.initialScrollPadPosition();
+    this.setScrollPadPosition(closedPosition, false);
+    // The scroll event of that scrollTo can fire before the native driver is attached to scrollY,
+    // which would leave the calendar drawn open over a closed pad.
+    this.state.scrollY.setValue(closedPosition);
+  };
+
+  onScrollPadScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    this.scrollPadOffsetY = event.nativeEvent.contentOffset.y;
+  };
+
   // On Android a scrollTo that runs before the native content has grown to its new height is clamped
-  // to the old height, leaving the calendar open, so scroll again each frame until the pad is closed.
+  // to the old height, leaving the pad open, so scroll again each frame until the pad is closed.
   closeScrollPad = () => {
     this.cancelCloseScrollPadRetry();
     let retryFramesLeft = MAX_CLOSE_SCROLL_RETRY_FRAMES;
@@ -225,10 +234,10 @@ export default class Agenda extends Component<AgendaProps, State> {
       if (!this._isMounted || userTookOver || this.isScrollPadClosed() || retryFramesLeft-- <= 0) {
         return;
       }
-      this.setScrollPadPosition(this.initialScrollPadPosition(), false);
+      this.scrollPadToClosedPosition();
       this.closeScrollPadFrame = requestAnimationFrame(retryUntilClosed);
     };
-    this.setScrollPadPosition(this.initialScrollPadPosition(), false);
+    this.scrollPadToClosedPosition();
     this.closeScrollPadFrame = requestAnimationFrame(retryUntilClosed);
   };
 
@@ -534,7 +543,10 @@ export default class Agenda extends Component<AgendaProps, State> {
           onTouchEnd={this.onTouchEnd}
           onScrollBeginDrag={this.onStartDrag}
           onScrollEndDrag={this.onSnapAfterDrag}
-          onScroll={Animated.event([{nativeEvent: {contentOffset: {y: this.state.scrollY}}}], {useNativeDriver: true})}
+          onScroll={Animated.event([{nativeEvent: {contentOffset: {y: this.state.scrollY}}}], {
+            useNativeDriver: true,
+            listener: this.onScrollPadScroll
+          })}
         >
           <View
             testID={AGENDA_CALENDAR_KNOB}
