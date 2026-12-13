@@ -2,7 +2,8 @@ module.exports = {
   env: {
     es6: true,
     node: true,
-    'jest/globals': true
+    'jest/globals': true,
+    'react-native/react-native': true
   },
   globals: {
     expect: true,
