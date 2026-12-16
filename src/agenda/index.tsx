@@ -223,6 +223,14 @@ export default class Agenda extends Component<AgendaProps, State> {
     this.scrollPadOffsetY = event.nativeEvent.contentOffset.y;
   };
 
+  // A pad left short of closed but drawn closed has no room to scroll up, so a drag down could not open the calendar.
+  // Only on a touch: a scroll event that never reached JS would leave the offset stale, and the drag corrects it.
+  drawCalendarAtScrollPadUnlessClosed = () => {
+    if (!this.isScrollPadClosed()) {
+      this.state.scrollY.setValue(this.scrollPadOffsetY);
+    }
+  };
+
   // On Android a scrollTo that runs before the native content has grown to its new height is clamped
   // to the old height, leaving the pad open, so scroll again each frame until the pad is closed.
   closeScrollPad = () => {
@@ -334,7 +342,11 @@ export default class Agenda extends Component<AgendaProps, State> {
   };
 
   onTouchStart = () => {
+    const isClosingScrollPad = this.closeScrollPadFrame !== undefined;
     this.cancelCloseScrollPadRetry();
+    if (isClosingScrollPad) {
+      this.drawCalendarAtScrollPadUnlessClosed();
+    }
     this.headerState = 'touched';
     this.knob?.current?.setNativeProps({style: {opacity: 0.5}});
   };
